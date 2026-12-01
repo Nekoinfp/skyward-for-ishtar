@@ -201,6 +201,13 @@ impl Settings {
     }
 
     /// The language the pages last spoke.
+    /// Where this file's time zone stands in the page's own list, by the
+    /// tz-database name each of them keeps as its third part. None for a
+    /// zone the list does not carry, which leaves the page where it starts.
+    pub fn time_zone_at(&self) -> Option<usize> {
+        crate::app::TIME_ZONES.iter().position(|tz| tz.2 == self.time_zone)
+    }
+
     pub fn spoken(&self) -> Option<Lang> {
         self.spoken.as_deref().and_then(|tag| Lang::for_locale(tag).ok())
     }

@@ -46,6 +46,9 @@ pub struct DeviceInfo {
     /// The locale the installed system is built to start in, such as
     /// `zh-CN`.
     pub locale: Option<String>,
+    /// The time zone the installed system is built to start in, by its
+    /// name in the tz database, such as `Asia/Shanghai`.
+    pub time_zone: Option<String>,
     pub security_patch: Option<PatchLevel>,
     pub kernel: String,
     pub storage: Storage,
@@ -150,6 +153,52 @@ pub fn collect(cfg: &DeviceConfig) -> Result<DeviceInfo> {
     collect_with(cfg, battery_now()?)
 }
 
+/// The property Android keeps its time zone under, by the zone's name in
+/// the tz database: the one a build starts in among its build properties,
+/// and the one set since among the properties init keeps.
+const TIME_ZONE: &str = "persist.sys.timezone";
+
+/// Where init keeps the properties that last from one start to the next,
+/// from the top of the data partition.
+const KEPT_PROPS: &str = "property/persistent_properties";
+
+/// init's `PersistentProperties` from persistent_properties.proto.
+#[derive(Clone, PartialEq, prost::Message)]
+struct KeptProps {
+    #[prost(message, repeated, tag = "1")]
+    properties: Vec<KeptProp>,
+}
+
+/// Its `PersistentPropertyRecord`.
+#[derive(Clone, PartialEq, prost::Message)]
+struct KeptProp {
+    #[prost(string, optional, tag = "1")]
+    name: Option<String>,
+    #[prost(string, optional, tag = "2")]
+    value: Option<String>,
+}
+
+/// The time zone the installed system is set to, by its name in the tz
+/// database, as init keeps it in the data partition mounted at `data`. A
+/// data partition made afresh keeps none until the system has started from
+/// it.
+pub fn kept_time_zone(data: &std::path::Path) -> Result<Option<String>> {
+    use prost::Message;
+    let path = data.join(KEPT_PROPS);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    let kept = KeptProps::decode(bytes.as_slice()).with_context(|| format!("read {} as init's kept properties", path.display()))?;
+    Ok(kept
+        .properties
+        .into_iter()
+        .find(|p| p.name.as_deref() == Some(TIME_ZONE))
+        .and_then(|p| p.value)
+        .filter(|v| !v.is_empty()))
+}
+
 /// The phone's details with `battery` for the battery, read apart: by one
 /// who reads it oftener than the rest, or who goes on without it where it
 /// cannot be read, as the pages do when they come up.
@@ -175,6 +224,7 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         os_version: system.get(&cfg.device.os_version_prop),
         android: system.get("ro.build.version.release"),
         locale: system.get("ro.product.locale"),
+        time_zone: system.get(TIME_ZONE).filter(|zone| !zone.is_empty()),
         security_patch: system.get("ro.build.version.security_patch").map(|s| s.parse()).transpose()?,
         kernel: kernel_release()?,
         storage: storage()?,

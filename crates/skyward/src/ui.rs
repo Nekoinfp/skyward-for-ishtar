@@ -1294,6 +1294,13 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
     let locale = request.locale.as_deref().or(info.locale.as_deref());
     let named = locale.map(Lang::for_locale).transpose()?;
     app.take_settings(kept.settings(), named);
+    // The installed system's own time zone, unless this recovery's setting
+    // has one: the phone's hour is the one its system was set to.
+    if app.state.time_zone == 0 {
+        if let Some(zone) = info.time_zone.as_deref() {
+            app.time_zone_named(zone);
+        }
+    }
     // Whether the update reaches for a mirror is settled before the first
     // frame, so a file that says no is honoured without the switch being
     // touched. Nothing here can fail the run: `set` writes a flag.

@@ -3867,7 +3867,26 @@ impl App {
                 self.state.lang = lang;
             }
         }
+        // The time zone the installed system keeps, until this recovery's
+        // own setting says otherwise: a phone carried across borders shows
+        // the hour it was set to, not where its build was made.
+        if self.state.time_zone == 0 {
+            if let Some(at) = kept.and_then(|k| k.time_zone_at()) {
+                self.state.time_zone = at;
+            }
+        }
         self.refresh();
+    }
+
+    /// Where the zone named stands in [`TIME_ZONES`], by the tz-database
+    /// name each of them keeps as its third part.
+    pub fn time_zone_named(&mut self, zone: &str) {
+        if self.state.time_zone != 0 {
+            return;
+        }
+        if let Some(at) = TIME_ZONES.iter().position(|tz| tz.2.eq_ignore_ascii_case(zone)) {
+            self.state.time_zone = at;
+        }
     }
 
     /// The page's readings changed (battery, storage): render it again.
@@ -8398,6 +8417,7 @@ mod tests {
             os_version: None,
             android: None,
             locale: None,
+            time_zone: None,
             security_patch: None,
             kernel: "5.15.178".into(),
             storage: Storage { total: 496_550_785_024, free: None },
