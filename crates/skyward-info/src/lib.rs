@@ -578,6 +578,31 @@ fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_zone_the_system_kept_is_read_off_the_data() {
+        use prost::Message;
+        let dir = tempfile::tempdir().expect("a folder to keep props in");
+        let kept = KeptProps {
+            properties: vec![
+                KeptProp { name: Some("persist.sys.timezone".into()), value: Some("Asia/Shanghai".into()) },
+                KeptProp { name: Some("persist.sys.locale".into()), value: Some("zh-CN".into()) },
+            ],
+        };
+        let at = dir.path().join("property");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("persistent_properties"), kept.encode_to_vec()).unwrap();
+        let zone = kept_time_zone(dir.path()).expect("the props are read");
+        assert_eq!(zone.as_deref(), Some("Asia/Shanghai"));
+    }
+
+    #[test]
+    fn a_data_partition_made_afresh_keeps_no_zone() {
+        let dir = tempfile::tempdir().expect("an empty folder");
+        let zone = kept_time_zone(dir.path()).expect("none is not an error");
+        assert_eq!(zone, None);
+    }
+
     use super::*;
 
     #[test]
