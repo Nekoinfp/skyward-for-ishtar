@@ -2580,6 +2580,10 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
                         _ => "the user's own files".to_string(),
                     };
                     let _ = skyward_sys::kmsg(&format!("what was entered did not open {who}: {}", why.details));
+                    let _ = skyward_sys::kmsg(&format!(
+                        "the refusal shown: {}",
+                        message
+                    ));
                     use skyward_crypto::credential::Rejection;
                     let l = app.state.lang;
                     let message = match why.rejection {

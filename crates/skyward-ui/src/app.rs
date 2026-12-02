@@ -1928,6 +1928,9 @@ pub struct State {
     /// The key of the on-screen keyboard, or the choice of a list open over
     /// the page, a finger holds down.
     pub held: Option<Action>,
+    /// Why the last unlock was refused, on the decrypt page until the next
+    /// try: "wait 30 seconds" is a different ask from "incorrect".
+    pub unlock_note: Option<String>,
     /// The folder the file manager shows.
     pub files: Folder,
     /// How the file manager orders a folder's entries.
@@ -2114,6 +2117,7 @@ impl Default for State {
             remember_password: false,
             remembered: None,
             reflash: None,
+            unlock_note: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,
             backup: [true, true, false, true],
@@ -3928,6 +3932,7 @@ impl App {
         };
         self.state.others = others;
         self.state.code.clear();
+        self.state.unlock_note = None;
         self.refresh();
     }
 
@@ -3943,6 +3948,11 @@ impl App {
         if let Data::Locked { checking, .. } = &mut self.state.data {
             *checking = false;
         }
+        // The reason stays on the page, where a holder-off answer is read
+        // for what it is, as well as in a toast: "wait N seconds" and
+        // "incorrect" ask for different things, and a toast is gone before
+        // either has been read.
+        self.state.unlock_note = Some(why.clone());
         self.refresh();
         self.report(&why, now);
     }

@@ -950,6 +950,15 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
     let note = l.pick(if checking { ["正在验证", "正在驗證", "Checking"] } else { ["解密后可查看本机文件", "解密後可查看本機檔案", "Decrypt to see the phone's files"] });
     c.text_center(&f.heading, &title, x, m.dp(130.0), m.dp(24.0), t.pal.text);
     c.text_center(&f.body, note, x, m.dp(166.0), m.sub_px, t.pal.subtitle);
+    // Why the last try was refused, until the next one: a held-off answer
+    // names the seconds to wait, and reading that as "my right password is
+    // wrong" is how a lockout comes about.
+    if let Some(why) = &s.unlock_note {
+        let lines = widgets::wrap(&c, &f.body, why, m.sub_px, m.w as f32 - m.margin * 2.0);
+        for (k, line) in lines.iter().enumerate() {
+            c.text_center(&f.body, line, x, m.dp(196.0) + m.sub_pitch * k as f32, m.sub_px, t.pal.danger);
+        }
+    }
     let mut pattern = None;
     let bottom = match keys {
         Keys::Letters => {
