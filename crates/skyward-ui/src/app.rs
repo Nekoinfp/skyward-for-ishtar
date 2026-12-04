@@ -6133,6 +6133,9 @@ impl App {
                 if let Some((_, keys)) = self.state.others.iter().find(|(u, _)| *u == user).copied() {
                     self.state.data = Data::Locked { user, keys, checking: false };
                     self.state.code.clear();
+                    // The last refusal was another user's: theirs, if shown,
+                    // would be read as this one's password being wrong.
+                    self.state.unlock_note = None;
                     self.refresh();
                 }
             }

@@ -293,6 +293,36 @@ const FILE_MODE: &str = "/data/unencrypted/mode";
 /// Where the phone keeps each user's own keys.
 const USER_KEYS: &str = "/data/misc/vold/user_keys";
 
+/// The zone the installed system set, as init keeps it among the
+/// properties that last from one start to the next, at the top of the data
+/// partition. None while the partition carries none, or while what it
+/// carries cannot be read - a zone the pages cannot follow is not a reason
+/// to refuse the partition itself.
+pub fn kept_time_zone(data: &Path) -> Option<String> {
+    use prost::Message;
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct KeptProps {
+        #[prost(message, repeated, tag = "1")]
+        properties: Vec<KeptProp>,
+    }
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct KeptProp {
+        #[prost(string, optional, tag = "1")]
+        name: Option<String>,
+        #[prost(string, optional, tag = "2")]
+        value: Option<String>,
+    }
+    const ZONE: &str = "persist.sys.timezone";
+    const KEPT: &str = "property/persistent_properties";
+    let bytes = fs::read(Path::new(data).join(KEPT)).ok()?;
+    let kept = KeptProps::decode(bytes.as_slice()).ok()?;
+    kept.properties
+        .into_iter()
+        .find(|p| p.name.as_deref() == Some(ZONE))
+        .and_then(|p| p.value)
+        .filter(|v| !v.is_empty())
+}
+
 /// Let in the key for the files that belong to no one user. Until it is
 /// in, most of what the data partition holds reads as scrambled names.
 fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {

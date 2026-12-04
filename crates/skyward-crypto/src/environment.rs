@@ -9,6 +9,7 @@
 
 use anyhow::{ensure, Context, Result};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The program behind the key service. Skyward starts this itself, from the
@@ -62,41 +63,59 @@ use skyward_sys::running;
 /// it says the name is unknown: init has no such service in a recovery. End
 /// the process instead; the supervisor brings it back with the values as
 /// they stand now.
+/// Whether the key service has already been made to read the installed
+/// system's build this run. The values do not change while the recovery
+/// runs, and every job that pins again ends a service the last job left
+/// working: the next one then finds it dead or half registered, and the
+/// note the credential service wrote under it is refused - which reads, to
+/// the holder of the phone, as a right password being called wrong.
+static PINNED: AtomicBool = AtomicBool::new(false);
+
 pub fn pin() -> Result<()> {
-    for name in BUILD_VERSION {
-        let value = skyward_sys::prop(name);
-        ensure!(value.as_ref().is_some_and(|v| !v.is_empty()), "no value for {name} to give the key service: {}", said());
-        skyward_sys::kmsg(&format!("key service environment: {name}={}", value.unwrap_or_default()))?;
+    if PINNED.load(Ordering::SeqCst) {
+        return Ok(());
     }
-    if let Some(pid) = running(KEYMINT_PROGRAM) {
-        // Never signal this process. The search matches on the executable
-        // behind /proc, and on this phone it once answered with the recovery
-        // itself: the signal ended the recovery, the panel went black and the
-        // supervisor started it again, with the partition left shut. Whatever
-        // made the search answer that way, a process that cannot signal
-        // itself cannot take the recovery down with it.
-        let me = std::process::id();
-        ensure!(pid != me, "the key service was looked for and this process ({me}) answered; refusing to end it");
-        skyward_sys::kmsg(&format!("ending key service pid {pid} so it reads the installed system's version again"))?;
-        let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        ensure!(rc == 0, "signal to key service pid {pid} failed: {}", std::io::Error::last_os_error());
-        // Let the old process go before looking for the new one, or its
-        // name is still in the directory and would be mistaken for a
-        // service that read these values.
-        let until = Instant::now() + Duration::from_secs(5);
-        while running(KEYMINT_PROGRAM) == Some(pid) {
-            ensure!(Instant::now() < until, "key service pid {pid} did not end after SIGTERM");
+    let done = (|| {
+        for name in BUILD_VERSION {
+            let value = skyward_sys::prop(name);
+            ensure!(value.as_ref().is_some_and(|v| !v.is_empty()), "no value for {name} to give the key service: {}", said());
+            skyward_sys::kmsg(&format!("key service environment: {name}={}", value.unwrap_or_default()))?;
+        }
+        if let Some(pid) = running(KEYMINT_PROGRAM) {
+            // Never signal this process. The search matches on the executable
+            // behind /proc, and on this phone it once answered with the recovery
+            // itself: the signal ended the recovery, the panel went black and the
+            // supervisor started it again, with the partition left shut. Whatever
+            // made the search answer that way, a process that cannot signal
+            // itself cannot take the recovery down with it.
+            let me = std::process::id();
+            ensure!(pid != me, "the key service was looked for and this process ({me}) answered; refusing to end it");
+            skyward_sys::kmsg(&format!("ending key service pid {pid} so it reads the installed system's version again"))?;
+            let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            ensure!(rc == 0, "signal to key service pid {pid} failed: {}", std::io::Error::last_os_error());
+            // Let the old process go before looking for the new one, or its
+            // name is still in the directory and would be mistaken for a
+            // service that read these values.
+            let until = Instant::now() + Duration::from_secs(5);
+            while running(KEYMINT_PROGRAM) == Some(pid) {
+                ensure!(Instant::now() < until, "key service pid {pid} did not end after SIGTERM");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        } else {
+            skyward_sys::kmsg("the key service is not running yet; waiting for it to register with these values")?;
+        }
+        let binder = skyward_binder::driver::Binder::open().context("open the key driver after the restart")?;
+        let until = Instant::now() + Duration::from_secs(10);
+        while skyward_binder::service::find(&binder, super::keymint::SERVICE)?.is_none() {
+            ensure!(Instant::now() < until, "the key service did not register after it was asked to read the version again");
             std::thread::sleep(Duration::from_millis(50));
         }
-    } else {
-        skyward_sys::kmsg("the key service is not running yet; waiting for it to register with these values")?;
-    }
-    let binder = skyward_binder::driver::Binder::open().context("open the key driver after the restart")?;
-    let until = Instant::now() + Duration::from_secs(10);
-    while skyward_binder::service::find(&binder, super::keymint::SERVICE)?.is_none() {
-        ensure!(Instant::now() < until, "the key service did not register after it was asked to read the version again");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    skyward_sys::kmsg("the key service registered again with the installed system's version")?;
-    Ok(())
+        skyward_sys::kmsg("the key service registered again with the installed system's version")?;
+        Ok(())
+    })();
+    // A pin that failed left the service as it was: the next job has to try
+    // again rather than skip the work on the strength of a gate that says
+    // the one before it succeeded.
+    PINNED.store(done.is_ok(), Ordering::SeqCst);
+    done
 }

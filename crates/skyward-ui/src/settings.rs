@@ -50,8 +50,9 @@ pub struct Settings {
     /// How long the screen stays on with nothing touched, in seconds; 0
     /// keeps it on.
     pub screen_off: u64,
-    /// The time zone, by its name in the tz database.
-    pub time_zone: String,
+    /// The time zone, by its name in the tz database; none while the
+    /// recovery follows the one the installed system keeps.
+    pub time_zone: Option<String>,
     pub vibrate: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
@@ -155,7 +156,11 @@ impl Settings {
             dark: state.dark,
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
-            time_zone: TIME_ZONES[state.time_zone].2.to_string(),
+            // Index 0 has always meant the zone the system keeps: the list
+            // starts with it, and a state that never left it wrote it back
+            // the same way. Keeping an Option here makes that reading the
+            // only one, instead of a name that looks like a choice.
+            time_zone: (state.time_zone != 0).then(|| TIME_ZONES[state.time_zone].2.to_string()),
             vibrate: state.vibrate,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
@@ -205,7 +210,8 @@ impl Settings {
     /// tz-database name each of them keeps as its third part. None for a
     /// zone the list does not carry, which leaves the page where it starts.
     pub fn time_zone_at(&self) -> Option<usize> {
-        crate::app::TIME_ZONES.iter().position(|tz| tz.2 == self.time_zone)
+        let named = self.time_zone.as_deref()?;
+        crate::app::TIME_ZONES.iter().position(|tz| tz.2 == named)
     }
 
     pub fn spoken(&self) -> Option<Lang> {
@@ -227,8 +233,15 @@ impl Settings {
         if let Some(at) = SCREEN_OFF.iter().position(|off| off.map_or(0, |ms| ms / 1000) == self.screen_off) {
             state.screen_off = at;
         }
-        if let Some(at) = TIME_ZONES.iter().position(|zone| zone.2 == self.time_zone) {
-            state.time_zone = at;
+        // None here means the recovery follows the zone the installed
+        // system keeps, which the start does where nothing is kept; a name
+        // that the page's list does not carry leaves the start as it was.
+        if let Some(named) = &self.time_zone {
+            if let Some(at) = TIME_ZONES.iter().position(|zone| zone.2 == named) {
+                state.time_zone = at;
+            }
+        } else {
+            state.time_zone = 0;
         }
         state.vibrate = self.vibrate;
         if (0.0..=1.0).contains(&self.vibration) {
@@ -474,7 +487,7 @@ mod tests {
             brightness: 17.5,
             vibration: f32::NAN,
             screen_off: 7,
-            time_zone: "Mars/Olympus".into(),
+            time_zone: Some("Mars/Olympus".into()),
             backup: Backup { parts: vec!["boot".into(), "photos".into()], to: "cloud".into(), ..Backup::default() },
             logs: Logs { kinds: vec!["kernel".into()], to: "printer".into() },
             ..Settings::default()

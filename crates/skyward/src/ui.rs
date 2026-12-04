@@ -424,7 +424,13 @@ fn list_modules() -> Result<Vec<ModuleRow>, String> {
 /// module being off, and taking it away is what turns one back on.
 fn toggle_module(id: &str, enable: bool) -> anyhow::Result<()> {
     use anyhow::Context;
-    let path = Path::new("/data/adb/modules").join(id).join("disable");
+    let folder = Path::new("/data/adb/modules").join(id);
+    let path = folder.join("disable");
+    // The folder itself is what says the module is there at all: one whose
+    // files went with a remount, or was never on this partition, has no
+    // switch to throw, and a NotFound of the file alone would be read as
+    // one that needed no throwing.
+    ensure!(folder.is_dir(), "the module {id} is not where it is kept");
     if enable {
         match fs::remove_file(&path) {
             Ok(()) => return Ok(()),
@@ -1357,9 +1363,15 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
     let named = locale.map(Lang::for_locale).transpose()?;
     app.take_settings(kept.settings(), named);
     // The installed system's own time zone, unless this recovery's setting
-    // has one: the phone's hour is the one its system was set to.
+    // has one: the phone's hour is the one its system was set to. The build
+    // names none of it - the zone lives in the data partition's kept
+    // properties - so it is read there, once the partition is up.
     if app.state.time_zone == 0 {
-        if let Some(zone) = info.time_zone.as_deref() {
+        let zone = skyward_crypto::data::kept_time_zone(Path::new(skyward_crypto::data::MOUNT))
+            .ok()
+            .flatten()
+            .or(info.time_zone.clone());
+        if let Some(zone) = zone.as_deref() {
             app.time_zone_named(zone);
         }
     }
@@ -2921,7 +2933,7 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
                                 "Decrypting. Wait for it to finish",
                             ]);
                             app.say(said, now);
-                            return Ok(());
+                            continue;
                         }
                         let job = decrypt::Job::Unlock { closed: closed.clone(), user, credential: code.clone().into_bytes() };
                         decryptor = Some(Decryptor::start(job)?);
