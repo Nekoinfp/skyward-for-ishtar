@@ -258,7 +258,15 @@ fn main() -> Result<()> {
                 );
             }
             let props: Vec<u8> = stock_props.into_iter().flat_map(|(_, _, d)| d).collect();
-            write(&out, &img, &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), &props)?)
+            // The bar the bootloader holds against this partition was set by
+            // the stock recovery that was written there first: an image under
+            // it is refused as a rollback even unlocked, so the stock
+            // footer's own index is carried over.
+            let rollback = avb::rollback_index(&std::fs::read(&stock).with_context(|| format!("read {}", stock.display()))?);
+            if let Some(index) = rollback {
+                println!("rollback index {index}, from the stock recovery's footer");
+            }
+            write(&out, &img, &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), &props, rollback.unwrap_or(0))?)
         }
         Cmd::Stock { config, out, partition } => {
             let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;

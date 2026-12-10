@@ -29,11 +29,11 @@ const RELEASE: &[u8] = b"skyward-pack";
 /// older than the one the system's keys were made under, asks for each key
 /// to be upgraded and then refuses the upgrade as a downgrade, so the data
 /// partition cannot be opened.
-pub fn footed(image: &[u8], partition: &str, partition_size: usize, salt: &[u8], properties: &[u8]) -> Result<Vec<u8>> {
+pub fn footed(image: &[u8], partition: &str, partition_size: usize, salt: &[u8], properties: &[u8], rollback_index: u64) -> Result<Vec<u8>> {
     let digest = Sha256::new().chain_update(salt).chain_update(image).finalize();
     let mut descriptors = hash_descriptor(image.len() as u64, partition, salt, &digest);
     descriptors.extend_from_slice(properties);
-    let vbmeta = vbmeta(&descriptors);
+    let vbmeta = vbmeta(&descriptors, rollback_index);
     let offset = image.len().next_multiple_of(BLOCK);
     let end = offset + vbmeta.len().next_multiple_of(BLOCK);
     ensure!(
@@ -96,6 +96,29 @@ pub fn properties(partition: &[u8]) -> Vec<(String, String, Vec<u8>)> {
     parse().unwrap_or_default()
 }
 
+/// The rollback index the stock image's footer names, which the bootloader
+/// holds against its own. None where the footer cannot be read, in which
+/// case nothing is claimed and the image says zero as it always did.
+pub fn rollback_index(partition: &[u8]) -> Option<u64> {
+    let be = |b: &[u8], at: usize| -> Option<u64> { Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?)) };
+    let footer = partition.get(partition.len().checked_sub(FOOTER_LEN)?..)?;
+    if &footer[..4] != b"AVBf" {
+        return None;
+    }
+    let offset = be(footer, 20)? as usize;
+    let size = be(footer, 28)? as usize;
+    let v = partition.get(offset..offset.checked_add(size)?)?;
+    if &v[..4] != b"AVB0" {
+        return None;
+    }
+    // The header's rollback index, counted from the writer above: magic(4),
+    // the two version numbers(4 each), the header size(8), the auxiliary
+    // size(8) and the algorithm(4) make 32; the ten u64 the loop writes make
+    // 80 more, so the index sits at 112, with the flags and its own location
+    // after it.
+    be(v, 112)
+}
+
 /// A property descriptor binding `key` to `value`, as avbtool lays one.
 #[cfg(test)]
 pub fn property(key: &str, value: &str) -> Vec<u8> {
@@ -141,7 +164,7 @@ fn hash_descriptor(image_size: u64, partition: &str, salt: &[u8], digest: &[u8])
 
 /// An unsigned vbmeta image holding `descriptors`: its header, an empty
 /// authentication block and the descriptors as its auxiliary block.
-fn vbmeta(descriptors: &[u8]) -> Vec<u8> {
+fn vbmeta(descriptors: &[u8], rollback_index: u64) -> Vec<u8> {
     let aux = descriptors.len().next_multiple_of(64);
     let mut v = Vec::with_capacity(HEADER_LEN + aux);
     v.extend_from_slice(b"AVB0");
@@ -155,9 +178,15 @@ fn vbmeta(descriptors: &[u8]) -> Vec<u8> {
     // The offsets and sizes of the hash, the signature, the public key, its
     // metadata and the descriptors, then the rollback index.
     let n = descriptors.len();
-    for field in [0, 0, 0, 0, n, 0, n, 0, 0, n, 0] {
+    // The eleven u64 fields after the algorithm: the offsets and sizes of
+    // the hash, the signature, the public key, its metadata and the
+    // descriptors, then the rollback index the bootloader holds against. A
+    // stock recovery written here first set that bar, and an image under it
+    // is refused as a rollback even with the bootloader unlocked.
+    for field in [0, 0, 0, 0, n, 0, n, 0, 0, n] {
         v.extend_from_slice(&(field as u64).to_be_bytes());
     }
+    v.extend_from_slice(&rollback_index.to_be_bytes());
     // The flags and the rollback index location.
     v.extend_from_slice(&0u32.to_be_bytes());
     v.extend_from_slice(&0u32.to_be_bytes());
@@ -188,20 +217,31 @@ mod tests {
     #[test]
     fn the_footer_is_avbtools_byte_for_byte() {
         for len in [4096, 1000] {
-            let got = footed(&vec![b'S'; len], "recovery", 81920, &SALT, &[]).unwrap();
+            let got = footed(&vec![b'S'; len], "recovery", 81920, &SALT, &[], 0).unwrap();
             assert!(got == avbtool(len), "a {len}-byte image");
         }
     }
 
     #[test]
+    fn the_stock_footers_rollback_index_is_carried_over() {
+        // An image made with the stock's index, read back by the same
+        // reader the packer uses on a stock footer.
+        let stock = footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &[], 7).unwrap();
+        assert_eq!(rollback_index(&stock), Some(7), "the index the bootloader holds against is carried");
+        // One made with none says zero, which is what it always said.
+        let plain = footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &[], 0).unwrap();
+        assert_eq!(rollback_index(&plain), Some(0));
+    }
+
+    #[test]
     fn the_stock_footers_properties_are_carried_over() {
         let props = [property("com.android.build.recovery.os_version", "15"), property("com.android.build.recovery.security_patch", "2026-10-01")].concat();
-        let got = footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &props).unwrap();
+        let got = footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &props, 0).unwrap();
         let read = properties(&got);
         assert_eq!(read.len(), 2);
         assert_eq!((read[0].0.as_str(), read[0].1.as_str()), ("com.android.build.recovery.os_version", "15"));
         assert_eq!((read[1].0.as_str(), read[1].1.as_str()), ("com.android.build.recovery.security_patch", "2026-10-01"));
-        assert!(properties(&footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &[]).unwrap()).is_empty());
+        assert!(properties(&footed(&vec![b'S'; 4096], "recovery", 81920, &SALT, &[], 0).unwrap()).is_empty());
     }
 
     #[test]
@@ -227,7 +267,7 @@ mod tests {
     #[test]
     fn the_footer_names_the_image_and_hashes_it() {
         let image = vec![b'S'; 4096 * 3];
-        let out = footed(&image, "recovery", 81920, &SALT, &[]).unwrap();
+        let out = footed(&image, "recovery", 81920, &SALT, &[], 0).unwrap();
         let footer = &out[out.len() - FOOTER_LEN..];
         assert_eq!(&footer[..4], b"AVBf");
         assert_eq!(u64::from_be_bytes(footer[12..20].try_into().unwrap()), image.len() as u64, "the image's own length");
@@ -254,7 +294,7 @@ mod tests {
     #[test]
     fn an_image_that_leaves_no_room_for_its_vbmeta_and_footer_is_refused() {
         let image = vec![b'S'; 8192];
-        assert!(footed(&image, "recovery", 16384, &SALT, &[]).is_ok(), "a block each for the vbmeta image and the footer");
-        assert!(footed(&image, "recovery", 12288, &SALT, &[]).is_err());
+        assert!(footed(&image, "recovery", 16384, &SALT, &[], 0).is_ok(), "a block each for the vbmeta image and the footer");
+        assert!(footed(&image, "recovery", 12288, &SALT, &[], 0).is_err());
     }
 }
