@@ -102,6 +102,19 @@ pub trait Surface {
     fn present(&mut self, canvas: &Canvas) -> Result<()>;
     /// Wait until the frame presented last is on the panel.
     fn settle(&mut self) -> Result<()>;
+    /// Show the frame presented last once more, without drawing a new one.
+    ///
+    /// A panel whose refresh is variable holds its fastest rate only while
+    /// frames keep arriving, and falls back to a slower one between them. A
+    /// page at rest is still, so nothing arrives; presenting what is already
+    /// on the glass again keeps the rate up for a reader who asked for it,
+    /// at the cost of the panel doing the same work twice.
+    fn again(&mut self) -> Result<()>;
+    /// Take the panel down and bring it up again, which is what makes it
+    /// adopt the timing of the mode it is in: a panel set to a mode while
+    /// it powers up keeps the timing it came up with, and only a fresh
+    /// power-up in that mode takes the new one.
+    fn power_cycle(&mut self) -> Result<()>;
 }
 
 /// How Qualcomm's display driver drives a mode, from the text of the
@@ -1007,9 +1020,15 @@ pub mod kms {
         /// running panel sends it the commands for the new rate, as Android's
         /// switches do.
         fn to_fastest(&self) -> Result<()> {
-            let Some(fastest) = self.fastest else { return Ok(()) };
+            // The fastest mode where the configuration names one, and the
+            // preferred mode otherwise. A panel whose preferred mode is
+            // already its fastest still needs the commands sent again: it
+            // came up in that mode without being switched, and keeps the
+            // slower timing it powered up with until a switch while running
+            // tells it otherwise.
+            let mode = self.fastest.unwrap_or(self.preferred);
             let mut req = atomic::AtomicModeReq::new();
-            req.add_property(self.crtc, self.mode_id, fastest);
+            req.add_property(self.crtc, self.mode_id, mode);
             if let Some((id, setup)) = self.spr {
                 req.add_property(self.crtc, id, setup);
             }
@@ -1109,6 +1128,36 @@ pub mod kms {
                 self.pending = 0;
             }
             Ok(())
+        }
+
+        /// Show what is on the glass once more, so a panel whose refresh is
+        /// variable keeps its fastest rate while the page is still.
+        fn again(&mut self) -> Result<()> {
+            // The buffer last shown is the one before the next one to write,
+            // since present() steps `back` on.
+            let shown = (self.back + self.bufs.len() - 1) % self.bufs.len();
+            let buf = &self.bufs[shown];
+            let mut req = atomic::AtomicModeReq::new();
+            for &(plane, fb_prop) in &self.planes {
+                req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));
+            }
+            const IN_FLIGHT: usize = 2;
+            if self.pending >= IN_FLIGHT {
+                self.settle()?;
+            }
+            self.card
+                .atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, req)
+                .context("flip again")?;
+            self.flipping = true;
+            self.pending += 1;
+            Ok(())
+        }
+
+        fn power_cycle(&mut self) -> Result<()> {
+            // Down and up again: the next frame goes through the path a
+            // display turned off comes on by, which sets the mode afresh
+            // and lets the panel take its timing.
+            self.turn_off()
         }
     }
 }

@@ -84,6 +84,16 @@ const REST: Duration = Duration::from_secs(5);
 /// phone.
 const DARK_WAIT: i32 = 5000;
 
+/// How often the frame already on the glass is put up again while the
+/// page is still, so that a panel whose refresh is variable keeps the
+/// fastest rate the configuration asked for. A fifth of a second is
+/// under the slowest rate such a panel falls back to, so it never
+/// dips; putting it up oftener costs power for nothing.
+/// How long after the first frames the panel is switched to its fastest
+/// rate again: powered up straight into it, the panel keeps its own timing
+/// until it is switched while running.
+const SPEED_AGAIN_MS: u64 = 500;
+
 /// Where logs saved to the temporary folder go, in the recovery service's
 /// own folder, and where in internal storage the others do.
 const TMP_LOGS: &str = "/skyward/run/logs";
@@ -1368,8 +1378,6 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
     // properties - so it is read there, once the partition is up.
     if app.state.time_zone == 0 {
         let zone = skyward_crypto::data::kept_time_zone(Path::new(skyward_crypto::data::MOUNT))
-            .ok()
-            .flatten()
             .or(info.time_zone.clone());
         if let Some(zone) = zone.as_deref() {
             app.time_zone_named(zone);
@@ -1742,6 +1750,10 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
     let mut plugged: Option<Plugged> = None;
     let mut seen: Option<String> = None;
     let mut drive_at = Instant::now();
+    // A panel powered up straight into its fastest mode keeps its own
+    // timing until it is switched while running, so the switch is asked
+    // for again once the first frames have gone out.
+    let mut speed_at: Option<u64> = Some(monotonic_ms() + SPEED_AGAIN_MS);
     loop {
         let now = monotonic_ms();
         if leave_at.is_some_and(|at| now >= at) {
@@ -1913,6 +1925,13 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
             // Lit, a panel that came on again switches to its fastest
             // refresh.
             surface.speed_up()?;
+            // A panel that came up in the fast mode without being switched
+            // while running keeps its own slower timing; asking again once
+            // the first frames have gone out sends it the commands.
+            if speed_at.is_some_and(|at| now >= at) {
+                surface.power_cycle()?;
+                speed_at = None;
+            }
             rested_at = None;
             dark_at = None;
         } else if surface.is_on() {

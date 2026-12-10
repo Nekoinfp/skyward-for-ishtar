@@ -16,6 +16,7 @@ use skyward_block::dm::Target;
 use skyward_block::fsck::Checked;
 use skyward_block::fstab::Entry;
 use skyward_block::{dm, mount};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where the data partition is mounted, and the name its decrypted form is
