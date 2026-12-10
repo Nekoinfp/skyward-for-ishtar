@@ -83,6 +83,11 @@ pub struct DeviceConfig {
     /// boot actions.
     #[serde(default)]
     pub owners: Vec<Owners>,
+    /// Libraries of the phone's own partitions that the recovery's own
+    /// library folder lacks, put there before the programs that use the
+    /// phone's keys start.
+    #[serde(default)]
+    pub libraries: Option<Libraries>,
     #[serde(default)]
     pub wipe: Wipe,
     #[serde(default)]
@@ -331,6 +336,15 @@ pub struct Owners {
     pub group: String,
     /// The mode init's chmod lines give them, written as an octal number.
     pub mode: u32,
+    pub paths: Vec<String>,
+}
+
+/// Libraries of the phone's own partitions to put beside the recovery's own
+/// before the programs that use the phone's keys start.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Libraries {
+    /// Each an absolute path to the file the phone keeps, which is put
+    /// under the recovery's own library folder as the name it has.
     pub paths: Vec<String>,
 }
 
@@ -728,6 +742,16 @@ impl DeviceConfig {
                 ensure!(path.has_root() && plain && path.file_name().is_some(), "[[owners]] paths: {file} is not an absolute path to a file");
             }
         }
+        if let Some(libraries) = &cfg.libraries {
+            for library in &libraries.paths {
+                let path = Path::new(library);
+                let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+                ensure!(
+                    path.has_root() && plain && path.file_name().is_some(),
+                    "[libraries] paths: {library} is not an absolute path to a file"
+                );
+            }
+        }
         if let Some(stock) = &cfg.stock {
             // The address may be empty: the recovery came off the phone
             // itself then, and only its sum names where it came from.
@@ -773,6 +797,15 @@ impl DeviceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_for_the_keys_is_an_absolute_path_to_a_file() {
+        let with = |library: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[libraries]\npaths = [\"{library}\"]\n"));
+        assert!(with("/vendor/lib64/hw/libqtigatekeeper.so").is_ok());
+        for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
+            assert!(with(bad).is_err(), "{bad} is refused");
+        }
+    }
 
     #[test]
     fn the_commands_sit_beside_the_recovery_service_binary() {

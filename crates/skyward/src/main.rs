@@ -978,6 +978,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<()> {
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
     }
+    // The programs that use the phone's keys are linked against libraries the
+    // recovery's own folder does not hold, so these are in place before any
+    // of them starts.
+    if let Some(libraries) = &cfg.libraries {
+        place_libraries(libraries)?;
+    }
     let hardware: Vec<String> = services.iter().filter_map(|s| s.ready_hardware_service.clone()).collect();
     if !hardware.is_empty() {
         secure::prepare_hardware_directory(&hardware)?;
@@ -1078,6 +1084,24 @@ fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
     skyward_sys::set_prop("ctl.start", "logd")?;
     skyward_sys::wait_prop("logd.ready", "true", LOGD_READY)?;
     skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()))
+}
+
+/// Put the libraries the phone keeps where a recovery's loader does not look
+/// beside the recovery's own, and say how many are there: the programs that
+/// use the phone's keys are linked against them, and on a phone whose
+/// partitions were built against no bundle of libraries the recovery carries,
+/// nothing else puts them within reach.
+#[cfg(target_os = "android")]
+fn place_libraries(libraries: &skyward_config::Libraries) -> Result<()> {
+    for library in &libraries.paths {
+        let from = Path::new(library);
+        let to = Path::new(RECOVERY_LIBRARIES).join(from.file_name().expect("the configuration names each library's file"));
+        let mut part = to.clone().into_os_string();
+        part.push(".part");
+        std::fs::copy(from, &part).with_context(|| format!("copy {library} to {}", Path::new(&part).display()))?;
+        std::fs::rename(&part, &to).with_context(|| format!("put {} in place", to.display()))?;
+    }
+    skyward_sys::kmsg(&format!("{} of the phone's own libraries put beside the recovery's", libraries.paths.len()))
 }
 
 /// Have the parts of the secure world that keep keys agree on the key they
