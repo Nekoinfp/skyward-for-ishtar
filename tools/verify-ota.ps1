@@ -11,7 +11,7 @@ param(
 
 $adb = 'C:\platform-tools\adb.exe'
 $fastboot = 'C:\platform-tools\fastboot.exe'
-$img = 'D:\文件\work\build\skyward-v0.3.1-beta3-ishtar-OS3.0.308.0.WMACNXM.img'
+$img = 'D:\文件\work\build\skyward-v0.3.1-beta4-ishtar-OS3.0.308.0.WMACNXM.img'
 $expect = '7fe901e8e2cb762c2ed3ad19c5cab961ebcadb0ad3fc9ed7d3fb9b0d135a2a71'
 
 function Step($m) { Write-Output ""; Write-Output "=== $m ===" }
