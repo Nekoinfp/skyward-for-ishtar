@@ -134,7 +134,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Restore => (["滑动以恢复", "滑動以還原", "Slide to restore"], true),
         Confirm::Slot => (["滑动以切换", "滑動以切換", "Slide to switch"], true),
         Confirm::FactoryReset => (["滑动以恢复出厂设置", "滑動以恢復原廠設定", "Slide to factory reset"], true),
-        Confirm::DeleteEntry | Confirm::DeleteBackup => (["滑动以删除", "滑動以刪除", "Slide to delete"], true),
+        Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::DeleteModule => (["滑动以删除", "滑動以刪除", "Slide to delete"], true),
         Confirm::Install => (INSTALL, false),
         Confirm::InstallWipe => (["滑动以安装并清除", "滑動以安裝並清除", "Slide to install and wipe"], true),
         Confirm::RunScript => (INSTALL, true),
@@ -653,11 +653,32 @@ pub fn module_detail(cx: &Ctx) -> Frame {
     if !m.staged {
         let toggle = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(["启用模块", "啟用模組", "Enabled"])).switch(m.enabled)]);
         out.push(Hit { rect: toggle.rows[0], action: Action::ModuleToggle(s.selected_module) });
-        y = match &s.module_failure {
-            Some(why) => widgets::footnote(&mut c, t, f, toggle.bottom, why),
-            None => toggle.bottom,
-        };
+        y = toggle.bottom;
     }
+    // The switch, and under it what takes the module away: a module is a
+    // folder on the data partition, so removing it is a delete like the file
+    // page's, asked for the same way.
+    let remove = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(["删除模块", "刪除模組", "Delete module"])).tint(t.pal.danger).trail(Trail::None)]);
+    out.push(Hit { rect: remove.rows[0], action: Action::AskDeleteModule });
+    y = remove.bottom;
+    if s.asking_delete_module {
+        let name = &m.name;
+        let what = tr!(
+            l,
+            "删除模块\"{name}\"？模块的文件会被全部删除，无法恢复。",
+            "刪除模組「{name}」？模組的檔案會被全部刪除，無法復原。",
+            "Delete the module “{name}”? Its files go with it, and can't be brought back."
+        );
+        let top_of_slide = widgets::footnote(&mut c, t, f, remove.bottom, &what);
+        let (label, danger) = confirm_label(Confirm::DeleteModule, cx.state);
+        let track = widgets::confirm(&mut c, t, f, top_of_slide + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteModule) });
+        y = track.y + track.h;
+    }
+    let y = match &s.module_failure {
+        Some(why) => widgets::footnote(&mut c, t, f, y + t.m.dp(12.0), why),
+        None => y,
+    };
     let y = widgets::footnote(&mut c, t, f, y + t.m.dp(12.0), l.pick(["重启手机后生效。", "重新啟動手機後生效。", "It takes effect at the next start."]));
     Frame::new(t, fit(c, t, y), out, l.pick(["模块详情", "模組詳情", "Module"]), top)
 }

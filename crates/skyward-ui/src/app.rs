@@ -979,6 +979,8 @@ impl Data {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     /// Change an AVB check on the slot the phone runs from.
+    /// Take the module the detail page shows away.
+    DeleteModule,
     Avb,
     Reboot,
     Wipe,
@@ -1518,6 +1520,9 @@ pub enum Action {
     ModuleToggle(usize),
     /// Open the page of the module at this place in the list.
     ModuleDetail(usize),
+    /// Ask whether to take the module the detail page shows away, and show
+    /// the slide that does it.
+    AskDeleteModule,
     /// Read the modules under the data partition again.
     RefreshModules,
     /// Open the page that adds a network by hand.
@@ -1904,6 +1909,9 @@ pub struct State {
     pub modules: Result<Vec<ModuleRow>, String>,
     /// The module the detail page shows, by its place in [`modules`].
     pub selected_module: usize,
+    /// Whether the module page has been asked to take its module away, and
+    /// is showing the slide that does it.
+    pub asking_delete_module: bool,
     /// A module switch that could not be changed: what it said.
     pub module_failure: Option<String>,
     pub mount_failure: Option<MountFailure>,
@@ -2156,6 +2164,7 @@ impl Default for State {
             mounts: Ok(Vec::new()),
             modules: Ok(Vec::new()),
             selected_module: 0,
+            asking_delete_module: false,
             module_failure: None,
             mount_failure: None,
             backup: [true, true, false, true],
@@ -2455,6 +2464,9 @@ pub enum Effect {
     /// Turn the module `id` on or off, telling how it went with
     /// [`App::module_toggled`].
     ToggleModule { id: String, enable: bool },
+    /// Take the module `id` away, telling how it went with
+    /// [`App::module_removed`].
+    DeleteModule { id: String },
     /// Open the data partition as far as it opens with nothing a user
     /// knows, telling what waits with [`App::data_waiting`] or why it did
     /// not open with [`App::data_failed`].
@@ -4440,6 +4452,25 @@ impl App {
         self.refresh();
     }
 
+    /// The module the detail page showed was taken away, or why it was not.
+    pub fn module_removed(&mut self, outcome: Result<(), String>, now: u64) {
+        match outcome {
+            Ok(()) => {
+                self.state.module_failure = None;
+                // The page it was on is about a module that is gone: back to
+                // the list, which the caller has already read again.
+                self.leave(true);
+                while matches!(self.screen(), Screen::ModuleDetail) {
+                    self.stack.pop();
+                }
+                self.settle_page();
+                self.say(self.state.lang.pick(["模块已删除", "模組已刪除", "Module deleted"]), now);
+            }
+            Err(why) => self.state.module_failure = Some(why),
+        }
+        self.refresh();
+    }
+
     pub fn renamed(&mut self, outcome: Result<(), RenameRefused>, now: u64) {
         match outcome {
             Ok(()) => {
@@ -6218,8 +6249,19 @@ impl App {
                 return vec![Effect::ToggleModule { id: m.id.clone(), enable: !m.enabled }];
             }
             Action::ModuleDetail(i) => {
+                // A slide half way through from another module is not this
+                // one's.
+                self.state.asking_delete_module = false;
+                self.state.confirm = 0.0;
                 self.state.selected_module = i;
                 self.open(Screen::ModuleDetail);
+            }
+            Action::AskDeleteModule => {
+                if self.state.modules.as_ref().is_ok_and(|m| m.get(self.state.selected_module).is_some()) {
+                    self.state.asking_delete_module = true;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
             }
             Action::RefreshModules => {
                 self.state.module_failure = None;
@@ -7855,6 +7897,17 @@ impl App {
                     Some(why) => self.say(l.pick(why), now),
                     None => fx.push(backup),
                 }
+            }
+            Confirm::DeleteModule => {
+                let Some(m) = self.state.modules.as_ref().ok().and_then(|m| m.get(self.state.selected_module)) else {
+                    self.state.asking_delete_module = false;
+                    return Vec::new();
+                };
+                let id = m.id.clone();
+                self.state.asking_delete_module = false;
+                self.state.confirm = 0.0;
+                self.state.selected_module = 0;
+                fx.push(Effect::DeleteModule { id });
             }
             Confirm::Restore => {
                 let (entry, parts) = self.state.restore.as_ref().expect("the restore page shows a backup");

@@ -451,6 +451,30 @@ fn toggle_module(id: &str, enable: bool) -> anyhow::Result<()> {
     fs::write(&path, b"").with_context(|| format!("turn {id} off"))
 }
 
+/// Take the module `id` away: its folder under `/data/adb/modules`, and the
+/// one an update waiting for it keeps under `modules_update`, so that the
+/// next start does not put it back.
+fn remove_module(id: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    // The id is the folder's own name, and nothing else: a name that could
+    // lead out of the modules folder is refused rather than joined.
+    ensure!(!id.is_empty() && !id.contains('/') && id != "." && id != "..", "{id:?} is not a module's name");
+    let folder = Path::new("/data/adb/modules").join(id);
+    ensure!(folder.is_dir(), "the module {id} is not where it is kept");
+    fs::remove_dir_all(&folder).with_context(|| format!("remove {}", folder.display()))?;
+    // An update waiting for a module that is gone would put it back at the
+    // next start; it goes with it. A folder that will not go is not the
+    // module's own failure: what was asked for is done.
+    let staged = Path::new("/data/adb/modules_update").join(id);
+    if staged.is_dir() {
+        if let Err(e) = fs::remove_dir_all(&staged) {
+            let _ = skyward_sys::kmsg(&format!("the update waiting for {id} is not removed: {e:#}"));
+        }
+    }
+    skyward_sys::kmsg(&format!("the module {id} is removed"))?;
+    Ok(())
+}
+
 /// The number of the user a folder of the data partition belongs to, where
 /// it is one of the phone's own user areas: `/data/user/<n>`, where each
 /// user's own files live, and `/data/media/<n>`, where a user's shared
@@ -3046,6 +3070,13 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
                     Effect::ToggleModule { id, enable } => {
                         let outcome = toggle_module(&id, enable).map_err(|e| format!("{e:#}"));
                         app.module_toggled(outcome, now);
+                        app.set_modules(list_modules());
+                    }
+                    // A module is the folder it keeps its files in; taking it
+                    // away takes all of them.
+                    Effect::DeleteModule { id } => {
+                        let outcome = remove_module(&id).map_err(|e| format!("{e:#}"));
+                        app.module_removed(outcome, now);
                         app.set_modules(list_modules());
                     }
                     // The box's answer is bounded work done here rather than
