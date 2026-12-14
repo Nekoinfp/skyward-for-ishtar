@@ -135,6 +135,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Slot => (["滑动以切换", "滑動以切換", "Slide to switch"], true),
         Confirm::FactoryReset => (["滑动以恢复出厂设置", "滑動以恢復原廠設定", "Slide to factory reset"], true),
         Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::DeleteModule => (["滑动以删除", "滑動以刪除", "Slide to delete"], true),
+        Confirm::AbortScript => (["滑动以强制退出", "滑動以強制退出", "Slide to stop it"], true),
         Confirm::Install => (INSTALL, false),
         Confirm::InstallWipe => (["滑动以安装并清除", "滑動以安裝並清除", "Slide to install and wipe"], true),
         Confirm::RunScript => (INSTALL, true),
@@ -1784,11 +1785,35 @@ pub fn installing(cx: &Ctx) -> Frame {
             let note = l.pick(["返回将取消安装，不会运行安装脚本。", "返回將取消安裝，不會執行安裝指令碼。", "Going back cancels the install without running the script."]);
             widgets::footnote(&mut c, t, f, track.y + track.h, note)
         }
-        Install::Scripting { stage, .. } => {
+        Install::Scripting { stage, running } => {
             let (detail, done) = script_stage(l, stage.as_ref(), &s.script_output);
             let y = widgets::progress_card(&mut c, t, f, top, l.pick(["正在安装", "正在安裝", "Installing"]), detail, done);
             let y = widgets::footnote(&mut c, t, f, y, until_installed(l, s.source));
-            script_output(&mut c, cx, y, &mut rows)
+            let y = script_output(&mut c, cx, y, &mut rows);
+            // A script that runs may be left before it ends, once the slide
+            // that says what that leaves behind is through.
+            if *running {
+                if s.asking_abort_script {
+                    let what = l.pick([
+                        "强制退出？脚本已写入的内容会保留，但安装不会完成，设备可能无法正常启动。",
+                        "強制退出？腳本已寫入的內容會保留，但安裝不會完成，裝置可能無法正常啟動。",
+                        "Stop it? What the script has written stays written, the install does not finish, and the phone may not start.",
+                    ]);
+                    let y = widgets::footnote(&mut c, t, f, y + t.m.dp(24.0), what);
+                    let (label, danger) = confirm_label(Confirm::AbortScript, cx.state);
+                    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(16.0), label, danger, s.confirm);
+                    out.push(Hit { rect: track, action: Action::Confirm(Confirm::AbortScript) });
+                    y
+                } else {
+                    widgets::footnote(&mut c, t, f, y + t.m.dp(12.0), l.pick([
+                        "按返回键可强制退出（需滑动确认）。",
+                        "按返回鍵可強制退出（需滑動確認）。",
+                        "Press back to stop it, after a slide.",
+                    ]))
+                }
+            } else {
+                y
+            }
         }
         Install::Wiping => {
             let y = widgets::progress_card(&mut c, t, f, top, l.pick(WIPING), &capitalized(l, &factory_reset(s)), None);

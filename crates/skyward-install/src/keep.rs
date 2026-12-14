@@ -83,7 +83,12 @@ fn read(path: &Path) -> Result<(Held, Vec<u8>)> {
     image::drop_cache(&file).with_context(|| format!("drop the cached pages of {}", path.display()))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).with_context(|| format!("read {}", path.display()))?;
-    let skyward = image::is_skyward(&mut Cursor::new(&bytes)).with_context(|| format!("look into {}", path.display()))?;
+    // A partition holding something this recovery cannot read is not one
+    // holding this recovery: another recovery, a TWRP whose ramdisk is packed
+    // in a framing the boot image reader does not take, or an image written
+    // by a tool that left nothing to read. It is held for what it is, so that
+    // an install is not stopped by the other slot.
+    let skyward = image::is_skyward(&mut Cursor::new(&bytes)).unwrap_or(false);
     Ok((Held { digest: Sha256::digest(&bytes).into(), skyward }, bytes))
 }
 
@@ -173,5 +178,17 @@ mod tests {
         let erased = partitions(&recovery(true), &[], 1 << 20);
         assert!(Kept::hold(erased.path(), Slot::B).unwrap().is_none(), "an erased partition");
         assert!(Kept::hold(erased.path(), Slot::A).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_partition_this_recovery_cannot_read_does_not_stop_an_install() {
+        // The other slot may hold another recovery entirely: a TWRP whose
+        // ramdisk is packed in a framing the boot image reader does not take,
+        // or an image written by a tool that left nothing to read. Holding
+        // this one must not fail on it.
+        let dir = partitions(&recovery(true), &[0xde, 0xad, 0xbe, 0xef], 1 << 20);
+        let kept = Kept::hold(dir.path(), Slot::A).expect("the other slot is not a reason to fail");
+        assert!(kept.is_some(), "the slot this one runs from is held");
+        assert!(!kept.unwrap().before[1].skyward, "what cannot be read is not this recovery");
     }
 }
