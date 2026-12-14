@@ -55,6 +55,7 @@ const RETRY: &str = "retry";
 /// Scripts written for other recoveries start with the shell they find
 /// here, and look for programs where those recoveries keep them.
 const SBIN_SHELL: &str = "/sbin/sh";
+const SBIN_BASH: &str = "/sbin/bash";
 const SHELL: &str = "/system/bin/sh";
 const SCRIPT_PATH: &str = "/sbin:/system/bin:/system/xbin";
 
@@ -1209,31 +1210,114 @@ fn verify_signature<S>(ctx: &Context, mount: &Mount<S>, size: u64) -> Result<Ver
 }
 
 /// Put the zip's install script where it runs from, for anyone to run.
+///
+/// A package built by the porting tools asks for `/sbin/bash` on its first
+/// line and writes a few things only bash reads. The recovery carries one
+/// shell, so the script is read through and the two spellings it would not
+/// take are written as the shell does read them: `x^^` and `x,,` become a
+/// call to the one program that changes a case, and the interpreter line
+/// names the shell this recovery has.
 fn extract_script<S>(mount: &Mount<S>) -> Result<()> {
     let zip = File::open(mount.path()).context("open the package")?;
     let mut zip = zip::ZipArchive::new(BufReader::new(zip)).context("read the zip directory")?;
     let mut script = zip.by_name(package::UPDATE_BINARY).context("open the install script")?;
+    // A script that is not text is written as it came: the rewrite below is
+    // for the ones the porting tools build, and a package whose script is a
+    // program of its own must still install.
+    let mut bytes = Vec::new();
+    script.read_to_end(&mut bytes).context("read the install script")?;
+    let written = match String::from_utf8(bytes) {
+        Ok(text) => for_this_shell(&text).into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
     match fs::remove_file(BINARY) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("take away the {BINARY} an earlier install left")),
     }
     let mut out = OpenOptions::new().write(true).create_new(true).open(BINARY).with_context(|| format!("make {BINARY}"))?;
-    io::copy(&mut script, &mut out).with_context(|| format!("write {BINARY}"))?;
+    out.write_all(&written).with_context(|| format!("write {BINARY}"))?;
     out.set_permissions(fs::Permissions::from_mode(0o755)).with_context(|| format!("make {BINARY} runnable"))
 }
 
-/// Give scripts written for other recoveries the shell they start with.
-fn shell_at_sbin() -> Result<()> {
-    let link = Path::new(SBIN_SHELL);
-    match fs::symlink_metadata(link) {
-        Ok(_) => return Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("look at {SBIN_SHELL}")),
+/// An install script written for bash, as the shell this recovery has reads
+/// it.
+///
+/// What the porting tools write is POSIX shell with two habits of bash: the
+/// interpreter line, and `${name^^}` or `${name,,}` where a name is written in
+/// upper or lower case. The first is replaced with the shell here, and the
+/// second with a `tr` over the same name, which every recovery carries.
+fn for_this_shell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.lines().enumerate() {
+        if n == 0 && line.starts_with("#!") && line.contains("bash") {
+            out.push_str("#!/system/bin/sh\n");
+            continue;
+        }
+        out.push_str(&case_expansions(line));
+        out.push('\n');
     }
-    let dir = link.parent().expect("the link is in a folder");
-    fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
-    symlink(SHELL, link).with_context(|| format!("link {SBIN_SHELL} to {SHELL}"))
+    out
+}
+
+/// A line with `${name^^}` and `${name,,}` written as a `tr` over `name`.
+fn case_expansions(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < line.len() {
+        if line[i..].starts_with("${") {
+            if let Some((name, upper, end)) = case_expansion(&line[i..]) {
+                let (from, to) = if upper { ("a-z", "A-Z") } else { ("A-Z", "a-z") };
+                out.push_str(&format!("$(printf %s '{name}' | tr {from} {to})"));
+                i += end;
+                continue;
+            }
+        }
+        let c = line[i..].chars().next().expect("a character starts here");
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
+/// `${name^^}` or `${name,,}` at the start of `text`: the name, whether it is
+/// raised or lowered, and how much of `text` it takes.
+fn case_expansion(text: &str) -> Option<(String, bool, usize)> {
+    let rest = text.strip_prefix("${")?;
+    let close = rest.find('}')?;
+    let inside = &rest[..close];
+    let (name, upper) = if let Some(name) = inside.strip_suffix("^^") {
+        (name, true)
+    } else if let Some(name) = inside.strip_suffix(",,") {
+        (name, false)
+    } else {
+        return None;
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((name.to_string(), upper, 2 + close + 1))
+}
+
+/// Give scripts written for other recoveries the shell they start with.
+///
+/// Both names are made: a package's `update-binary` is a script whose first
+/// line names its interpreter, and the packages the porting tools build ask
+/// for `/sbin/bash` where Android's own recovery offers `/sbin/sh`. What they
+/// write is POSIX shell, so the one interpreter answers both.
+fn shell_at_sbin() -> Result<()> {
+    for name in [SBIN_SHELL, SBIN_BASH] {
+        let link = Path::new(name);
+        match fs::symlink_metadata(link) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("look at {name}")),
+        }
+        let dir = link.parent().expect("the link is in a folder");
+        fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+        symlink(SHELL, link).with_context(|| format!("link {name} to {SHELL}"))?;
+    }
+    Ok(())
 }
 
 /// A line one of the install script's outputs gave.
@@ -1502,4 +1586,43 @@ fn pipe(flags: libc::c_int) -> Result<(OwnedFd, OwnedFd)> {
         return Err(io::Error::last_os_error()).context("make a pipe");
     }
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scripts_interpreter_becomes_the_one_here() {
+        let written = for_this_shell("#!/sbin/bash\necho hi\n");
+        assert_eq!(written, "#!/system/bin/sh\necho hi\n", "the first line names this shell");
+    }
+
+    #[test]
+    fn a_name_asked_for_in_upper_case_is_raised_by_tr() {
+        let line = r#"mod_device="`${mod_device^^}`""#;
+        let read = case_expansions(line);
+        assert!(read.contains("tr a-z A-Z"), "{read}");
+        assert!(!read.contains("^^"), "nothing bash reads is left: {read}");
+    }
+
+    #[test]
+    fn a_name_asked_for_in_lower_case_is_lowered_by_tr() {
+        let read = case_expansions(r#"x="`${name,,}`""#);
+        assert!(read.contains("tr A-Z a-z"), "{read}");
+    }
+
+    #[test]
+    fn an_ordinary_expansion_is_left_alone() {
+        for line in ["${name}", "${a:-b}", "${#list[@]}", "$name"] {
+            assert_eq!(case_expansions(line), line, "{line} is not a case change");
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_not_ascii_keeps_its_characters() {
+        let line = r#"ui_print "- 正在刷写分区 ${x^^} ""#;
+        let read = case_expansions(line);
+        assert!(read.contains("正在刷写分区"), "{read}");
+    }
 }

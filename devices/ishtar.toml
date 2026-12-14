@@ -180,13 +180,6 @@ ready_hardware_service = "android.hardware.secure_element@1.2::ISecureElement/eS
 libraries = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw"]
 
 [[service]]
-path = "/system/bin/se_omapi"
-ready_service = "android.se.omapi.ISecureElementService/default"
-libraries = ["/system/lib64", "/vendor/lib64"]
-user = "root"
-groups = ["root", "system"]
-
-[[service]]
 path = "/vendor/bin/hw/android.hardware.boot@1.2-service"
 ready_hardware_service = "android.hardware.boot@1.2::IBootControl/default"
 libraries = ["/system/lib64", "/vendor/lib64"]

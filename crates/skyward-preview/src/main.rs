@@ -12,7 +12,7 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, SystemChoice,
+    ModuleRow, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, SystemChoice,
     SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF,
 };
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
@@ -1026,7 +1026,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 27] = [
+    let moments: [Moment; 30] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1117,6 +1117,25 @@ fn main() -> Result<()> {
             app.touch(Touch::Up, f, 150);
             let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
             type_keys(app, f, &info, &keys, 300)
+        }),
+        ("180-modules-light", Screen::Modules, false, &|app, _| {
+            app.set_modules(Ok(vec![
+                ModuleRow { id: "zygisk".into(), name: "Zygisk Next".into(), version: "1.5.3".into(), author: "Dr-TSNG".into(), description: "Standalone implementation of Zygisk.".into(), enabled: true, staged: false },
+                ModuleRow { id: "shamiko".into(), name: "Shamiko".into(), version: "1.2.1".into(), author: "LSPosed".into(), description: "Hide the root.".into(), enabled: false, staged: false },
+            ]));
+            1000
+        }),
+        ("181-modules-dark", Screen::Modules, true, &|app, _| {
+            app.set_modules(Ok(vec![
+                ModuleRow { id: "zygisk".into(), name: "Zygisk Next".into(), version: "1.5.3".into(), author: "Dr-TSNG".into(), description: "Standalone implementation of Zygisk.".into(), enabled: true, staged: false },
+            ]));
+            1000
+        }),
+        ("182-module-detail-light", Screen::ModuleDetail, false, &|app, _| {
+            app.set_modules(Ok(vec![
+                ModuleRow { id: "zygisk".into(), name: "Zygisk Next".into(), version: "1.5.3".into(), author: "Dr-TSNG".into(), description: "Standalone implementation of Zygisk.".into(), enabled: true, staged: false },
+            ]));
+            1000
         }),
     ];
     for (name, screen, dark, act) in moments {

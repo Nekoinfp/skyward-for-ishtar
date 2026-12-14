@@ -84,11 +84,6 @@ const REST: Duration = Duration::from_secs(5);
 /// phone.
 const DARK_WAIT: i32 = 5000;
 
-/// How often the frame already on the glass is put up again while the
-/// page is still, so that a panel whose refresh is variable keeps the
-/// fastest rate the configuration asked for. A fifth of a second is
-/// under the slowest rate such a panel falls back to, so it never
-/// dips; putting it up oftener costs power for nothing.
 /// How long after the first frames the panel is switched to its fastest
 /// rate again: powered up straight into it, the panel keeps its own timing
 /// until it is switched while running.

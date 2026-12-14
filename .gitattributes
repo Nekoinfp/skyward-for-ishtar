@@ -1,0 +1,14 @@
+# Every text file in this tree is stored with LF in git and checked out with
+# whatever the working tree's own setting asks for. Without this, a file
+# written by one tool and committed by another arrives with mixed line
+# endings, and the next diff of it is the whole file rather than the lines
+# that changed.
+* text=auto eol=lf
+
+# Images and the font files are binary whatever their names say.
+*.png binary
+*.jpg binary
+*.ttf binary
+*.otf binary
+*.img binary
+*.zip binary

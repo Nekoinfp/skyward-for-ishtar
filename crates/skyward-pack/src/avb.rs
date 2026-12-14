@@ -178,10 +178,10 @@ fn vbmeta(descriptors: &[u8], rollback_index: u64) -> Vec<u8> {
     // The offsets and sizes of the hash, the signature, the public key, its
     // metadata and the descriptors, then the rollback index.
     let n = descriptors.len();
-    // The eleven u64 fields after the algorithm: the offsets and sizes of
-    // the hash, the signature, the public key, its metadata and the
-    // descriptors, then the rollback index the bootloader holds against. A
-    // stock recovery written here first set that bar, and an image under it
+    // The ten u64 fields after the algorithm: the offsets and sizes of the
+    // hash, the signature, the public key, its metadata and the
+    // descriptors. The rollback index follows them, and is the eleventh.
+    // A stock recovery written here first set that bar, and an image under it
     // is refused as a rollback even with the bootloader unlocked.
     for field in [0, 0, 0, 0, n, 0, n, 0, 0, n] {
         v.extend_from_slice(&(field as u64).to_be_bytes());
