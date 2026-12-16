@@ -239,11 +239,32 @@ impl<'a> KeyMint<'a> {
                     Ok(renewed) => match self.begin(&renewed, app_id, nonce, note) {
                         Ok(operation) => operation,
                         Err(again) => {
-                            let _ = skyward_sys::kmsg(&format!(
+                            // The renewed key is bound to the build the key
+                            // service sees now, so its refusal is not about
+                            // the build any more: the service was started
+                            // while the recovery's own, older properties were
+                            // set. Tell it the installed system's build and
+                            // try the renewed key once more, the way the
+                            // un-renewed one below is tried.
+                            skyward_sys::kmsg(&format!(
                                 "the renewed key did not open either: {again:#}; its environment was {}",
                                 crate::environment::said()
-                            ));
-                            return Err(again);
+                            ))?;
+                            match crate::environment::pin() {
+                                Ok(()) => {}
+                                Err(e) => {
+                                    let _ = skyward_sys::kmsg(&format!(
+                                        "the key service could not be started again: {e:#}"
+                                    ));
+                                    return Err(again);
+                                }
+                            }
+                            let binder = Binder::open().context(
+                                "open the key driver after the renewed key was refused",
+                            )?;
+                            let fresh = KeyMint::open(&binder)
+                                .context("reach the key service after the renewed key was refused")?;
+                            fresh.gcm_decrypt(&renewed, app_id, nonce, body, note)
                         }
                     },
                     Err(why) => {
