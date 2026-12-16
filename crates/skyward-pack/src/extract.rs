@@ -38,7 +38,7 @@ pub fn run(args: Extract) -> Result<()> {
         (_, Some(url)) => unpayload::Payload::open_url(url)
             .with_context(|| format!("open {url}"))?,
         _ => anyhow::bail!("one of --package or --url is needed"),
-    };;
+    };
     let options = unpayload::ExtractOptions {
         output_dir: args.out.clone(),
         partitions: args.partitions.clone(),

@@ -244,8 +244,8 @@ impl<'a> KeyMint<'a> {
                             // the build any more: the service was started
                             // while the recovery's own, older properties were
                             // set. Tell it the installed system's build and
-                            // try the renewed key once more, the way the
-                            // un-renewed one below is tried.
+                            // ask the renewed key once more, the way the
+                            // un-renewed one below is asked.
                             skyward_sys::kmsg(&format!(
                                 "the renewed key did not open either: {again:#}; its environment was {}",
                                 crate::environment::said()
@@ -264,7 +264,10 @@ impl<'a> KeyMint<'a> {
                             )?;
                             let fresh = KeyMint::open(&binder)
                                 .context("reach the key service after the renewed key was refused")?;
-                            fresh.gcm_decrypt(&renewed, app_id, nonce, body, note)
+                            let op = fresh.begin(&renewed, app_id, nonce, note)?;
+                            let mut out = fresh.update(&op, body)?;
+                            out.extend_from_slice(&fresh.finish(&op)?);
+                            return Ok(out);
                         }
                     },
                     Err(why) => {
