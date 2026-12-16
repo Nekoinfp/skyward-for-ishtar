@@ -4,14 +4,20 @@
 
 ### 官方包数据（OS4.0.2.0.XMACNXM，ishtar 首个官方澎湃四）
 
-从官方 OTA 包的 `payload.bin` 头部与 `metadata` 读到：
+离线提取官方包的分区镜像，实测每个绑定值：
 
 ```
-post-build               = Xiaomi/ishtar/ishtar:17/CP2A.260605.016/OS4.0.2.0.XMACNXM
-post-security-patch-level = 2026-11-01
-post-sdk-level           = 37（Android 17）
-ota-type                 = AB（全量 payload，写 super 里的全部逻辑分区）
+OS_VERSION        = 17          （system build.prop: ro.build.version.release）
+OS_PATCHLEVEL     = 2026-11-01  （system build.prop: ro.build.version.security_patch）
+VENDOR_PATCHLEVEL = 2026-11-01  （vendor build.prop: ro.vendor.build.security_patch）
+BOOT_PATCHLEVEL   = 2026-11-01  （boot AVB: com.android.build.boot.security_patch）
+
+post-build = Xiaomi/ishtar/ishtar:17/CP2A.260605.016/OS4.0.2.0.XMACNXM
 ```
+
+提取方法：`skyward-pack extract --url <官方包> boot vendor system`（HTTP 按需
+取段，无需整包下载），boot 读 AVB footer 属性，vendor/system loop 挂 erofs
+读 build.prop。
 
 手机现状（OS3.0.308 官方底包 + OS4.0.36 移植系统，实测）：
 

@@ -7,6 +7,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 mod avb;
+mod extract;
 
 use skyward_bootimg::{BootImage, Ramdisk};
 
@@ -276,6 +277,8 @@ fn main() -> Result<()> {
                 (None, _) => Ok(()),
             }
         }
+    /// Take partition images out of an OTA package, for offline checking.
+    Extract(extract::Extract),
         Cmd::Paths { config, vendor, odm } => {
             let trees = [("vendor", vendor), ("odm", odm)];
             check_paths(&config, &trees)
