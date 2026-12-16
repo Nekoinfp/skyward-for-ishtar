@@ -144,6 +144,8 @@ enum Cmd {
         #[arg(long)]
         odm: Option<PathBuf>,
     },
+    /// Take partition images out of an OTA package, for offline checking.
+    Extract(extract::Extract),
 }
 
 fn main() -> Result<()> {
@@ -277,12 +279,11 @@ fn main() -> Result<()> {
                 (None, _) => Ok(()),
             }
         }
-    /// Take partition images out of an OTA package, for offline checking.
-    Extract(extract::Extract),
         Cmd::Paths { config, vendor, odm } => {
             let trees = [("vendor", vendor), ("odm", odm)];
             check_paths(&config, &trees)
         }
+        Cmd::Extract(args) => extract::run(args),
     }
 }
 
