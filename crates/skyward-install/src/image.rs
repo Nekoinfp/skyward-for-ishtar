@@ -268,6 +268,14 @@ pub fn super_device(dir: &Path) -> PathBuf {
 /// The partitions `kind` fits that this phone has, among the links in `dir`,
 /// the likeliest first: a super image's is the one node that holds both
 /// slots, and the others' are in both slots.
+///
+/// An image whose kind is known is offered the partitions it fits first, and
+/// every other partition this phone keeps in both slots after them: the kind
+/// is read from the image's own header, and a header is not the only thing an
+/// image may hold - a boot image that is really another phone's, a vendor
+/// boot packed as a boot one - so whoever is at the screen is the one who
+/// knows where it goes. A super image goes to super alone: it holds both
+/// slots' partitions, and writing any of them alone leaves the other stale.
 pub fn partitions(kind: ImageKind, dir: &Path) -> Result<Vec<String>> {
     let mut found = Vec::new();
     for name in kind.partitions() {
@@ -275,7 +283,48 @@ pub fn partitions(kind: ImageKind, dir: &Path) -> Result<Vec<String>> {
             found.push((*name).to_string());
         }
     }
+    if kind == ImageKind::Super {
+        return Ok(found);
+    }
+    for name in paired_partitions(dir)? {
+        if !found.contains(&name) {
+            found.push(name);
+        }
+    }
     Ok(found)
+}
+
+/// The partitions this phone keeps a node for in both slots, by name, sorted:
+/// what an image may be written to beyond the one its own header names.
+///
+/// A node under `dir` whose name ends in `_a` and whose `_b` is there too is
+/// one of them. The names a bootloader and the phone's own table use are
+/// kept out - the slot suffixes themselves, `super`, which has no slot, and
+/// the `by-name` links that name no partition - since writing them from a
+/// stray image is not something a screen should offer.
+fn paired_partitions(dir: &Path) -> Result<Vec<String>> {
+    const NOT_A_PARTITION: [&str; 4] = ["super", "userdata", "metadata", "misc"];
+    let mut names = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(names),
+        Err(e) => return Err(e).with_context(|| format!("read {}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", dir.display()))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(stem) = name.strip_suffix("_a") else { continue };
+        if stem.is_empty() || NOT_A_PARTITION.contains(&stem) {
+            continue;
+        }
+        if dir.join(format!("{stem}_b")).try_exists().unwrap_or(false) {
+            names.push(stem.to_string());
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 /// Whether this phone has the partition `name` an image of `kind` fits, among
@@ -676,13 +725,39 @@ mod tests {
     #[test]
     fn only_partitions_the_phone_has_in_both_slots_are_offered() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["boot_a", "boot_b", "recovery_a", "recovery_b", "init_boot_a", "init_boot_b", "vbmeta_a", "vbmeta_b", "vbmeta_system_a"] {
+        for name in ["boot_a", "boot_b", "recovery_a", "recovery_b", "init_boot_a", "init_boot_b", "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "super", "userdata_a", "misc_a"] {
             std::fs::File::create(dir.path().join(name)).unwrap();
         }
+        // What the image's own header names comes first; every other partition
+        // the phone keeps in both slots follows, since a header is not the
+        // only thing an image may hold and whoever is at the screen knows
+        // where one goes. A node without both slots is not offered -
+        // vbmeta_system is here with one slot only - and neither is one whose
+        // name is the bootloader's or the phone's own.
         let both = ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Recovery };
-        assert_eq!(partitions(both, dir.path()).unwrap(), ["recovery", "boot"]);
-        assert_eq!(partitions(ImageKind::Vbmeta, dir.path()).unwrap(), ["vbmeta"]);
-        assert!(partitions(ImageKind::Dtbo, dir.path()).unwrap().is_empty());
+        assert_eq!(
+            partitions(both, dir.path()).unwrap(),
+            ["recovery", "boot", "init_boot", "vbmeta"]
+        );
+        assert_eq!(
+            partitions(ImageKind::Vbmeta, dir.path()).unwrap(),
+            ["vbmeta", "boot", "init_boot", "recovery"]
+        );
+        assert_eq!(
+            partitions(ImageKind::Dtbo, dir.path()).unwrap(),
+            ["boot", "init_boot", "recovery", "vbmeta"]
+        );
+    }
+
+    #[test]
+    fn a_super_image_goes_to_super_alone() {
+        // It holds the partitions of both slots, so writing any of them on its
+        // own leaves the other stale: it is not offered as a choice.
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["super", "boot_a", "boot_b"] {
+            std::fs::File::create(dir.path().join(name)).unwrap();
+        }
+        assert_eq!(partitions(ImageKind::Super, dir.path()).unwrap(), ["super"]);
     }
 
     /// A partition of `size` bytes filled with 0xAA, so untouched bytes

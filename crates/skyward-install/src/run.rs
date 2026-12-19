@@ -1155,6 +1155,15 @@ fn run_script<S>(ctx: &mut Context, mount: &Mount<S>, size: u64) -> Result<Done>
         reflash(ctx, kept, skyward_vab::boot::next_slot().context("ask which slot starts next"));
     }
     let (code, wipe_cache) = ran?;
+    // A script the screen stopped is not a script that failed: what it wrote
+    // stays, and the page says a cancelled install, as it does when the
+    // slide that stops it is gone through.
+    if ctx.shared.cancelled() {
+        let _ = kmsg(&format!(
+            "install: the script was stopped by the screen, its code {code}"
+        ));
+        return Ok(Done::Decided(Outcome::Cancelled));
+    }
     // A ROM flashed without the phone's keys will not start on a locked
     // bootloader, so the checks go off after a script that ended cleanly, in
     // the slot the phone will start from next. An install the system asked
@@ -1414,6 +1423,9 @@ fn run_binary<S>(ctx: &Context, mount: &Mount<S>) -> Result<(i32, bool)> {
     let mut wipe_cache = false;
     let mut ended = None;
     let mut others_ended = false;
+    /// Whether the screen stopped the script, which the page says as a
+    /// cancelled install rather than a failed one.
+    let mut stopped = false;
     // What the script last said, and when: a script that says nothing and
     // asks for nothing for long is stalled, and told of as such.
     let mut last_heard = Instant::now();
@@ -1459,6 +1471,21 @@ fn run_binary<S>(ctx: &Context, mount: &Mount<S>) -> Result<(i32, bool)> {
         }
         if ended.is_none() {
             ended = child.try_wait().context("see whether the install script has ended")?.map(|status| (status, Instant::now()));
+        }
+        // Whoever is at the screen may stop a script that is running: the
+        // slide on the page is through, and what it says that leaves behind
+        // is what happens. The whole group goes, not the shell alone, since
+        // what the script ran is still writing partitions.
+        if ended.is_none() && ctx.shared.cancelled() {
+            writeln!(log, "[stopped by the screen]").context("write the log")?;
+            unsafe {
+                libc::kill(-group.0, libc::SIGKILL);
+            }
+            // The script's own end is waited for, so that the partitions it
+            // was writing are not written under a program that still runs.
+            let status = child.wait().context("wait for the stopped install script")?;
+            ended = Some((status, Instant::now()));
+            stopped = true;
         }
         let now_served = mount.served();
         if now_served != served {
