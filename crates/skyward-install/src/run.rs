@@ -1423,9 +1423,6 @@ fn run_binary<S>(ctx: &Context, mount: &Mount<S>) -> Result<(i32, bool)> {
     let mut wipe_cache = false;
     let mut ended = None;
     let mut others_ended = false;
-    /// Whether the screen stopped the script, which the page says as a
-    /// cancelled install rather than a failed one.
-    let mut stopped = false;
     // What the script last said, and when: a script that says nothing and
     // asks for nothing for long is stalled, and told of as such.
     let mut last_heard = Instant::now();
@@ -1485,7 +1482,6 @@ fn run_binary<S>(ctx: &Context, mount: &Mount<S>) -> Result<(i32, bool)> {
             // was writing are not written under a program that still runs.
             let status = child.wait().context("wait for the stopped install script")?;
             ended = Some((status, Instant::now()));
-            stopped = true;
         }
         let now_served = mount.served();
         if now_served != served {
