@@ -1673,7 +1673,19 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
                 app.system_stopped(why);
             }
         }
-        Work::Menu | Work::Exit | Work::Fastboot | Work::PromptWipeData | Work::Unsupported(_) => {}
+        Work::Menu => {
+            // Entering the recovery from its menu is the common case, and
+            // what nearly everyone enters it for is the phone's own files:
+            // the partition is opened here without asking, as the decrypt
+            // page would, and the kept credential goes with it where one is
+            // kept. The page still asks where the phone stays shut: the
+            // automatic attempt may not succeed, and a holder who sees the
+            // page asking for a moment longer is not asked anything.
+            if decryptor.is_none() {
+                decryptor = Some(Decryptor::start(decrypt::Job::Open)?);
+            }
+        }
+        Work::Exit | Work::Fastboot | Work::PromptWipeData | Work::Unsupported(_) => {}
     }
     // A switch asked for finishes one cut off before itself; fastboot leaves
     // /metadata to fastbootd until the recovery's pages come up.
