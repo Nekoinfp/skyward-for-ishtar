@@ -6068,6 +6068,11 @@ impl App {
                     (Outcome::Failed(_), Install::Flashing { partition, stage: Some(Stage::Flashing { done, .. }) }) if *done > 0 => {
                         Some(Damage::Partition(partition.clone()))
                     }
+                    // A script that was stopped from the screen has written
+                    // as much of itself as a failed one: what the slide says
+                    // it leaves behind is the same, and the page says so
+                    // rather than reading as an install that wrote nothing.
+                    (Outcome::Cancelled, Install::Scripting { running: true, .. }) => Some(Damage::Script),
                     (Outcome::Failed(_), Install::Scripting { running: true, .. }) => Some(Damage::Script),
                     _ => None,
                 };
@@ -7906,12 +7911,21 @@ impl App {
                 }
             }
             Confirm::AbortScript => {
-                // The script is left where it is: what it wrote stays, and
-                // the package is not installed. The page goes back to the
-                // one it was started from, as a cancelled install does.
+                // The script is left where it is: what it wrote stays, and the
+                // package is not installed. The page says what a script
+                // stopped halfway leaves - the same as one that failed
+                // halfway, since it wrote as much of itself - rather than
+                // reading as an install that wrote nothing, and then goes
+                // back to the page it was started from, as a cancelled
+                // install does.
                 self.state.asking_abort_script = false;
                 self.state.confirm = 0.0;
-                self.state.install = Install::Ending;
+                let running = matches!(self.state.install, Install::Scripting { running: true, .. });
+                self.state.install = if running {
+                    Install::Finished { outcome: Outcome::Cancelled, damage: Some(Damage::Script) }
+                } else {
+                    Install::Ending
+                };
                 fx.push(Effect::Cancel);
             }
             Confirm::Backup => {
@@ -11172,7 +11186,11 @@ mod tests {
         app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 1300);
         app.touch(Touch::Move(track.x + track.w, y), &f, 1300);
         assert_eq!(app.touch(Touch::Up, &f, 1300), vec![Effect::Cancel], "the slide is what stops it");
-        assert_eq!(app.state.install, Install::Ending, "the page ends as a cancelled install does");
+        assert_eq!(
+            app.state.install,
+            Install::Finished { outcome: Outcome::Cancelled, damage: Some(Damage::Script) },
+            "a stopped script wrote as much of itself as a failed one, and the page says so"
+        );
         assert!(!app.state.asking_abort_script, "the slide is gone");
     }
 
