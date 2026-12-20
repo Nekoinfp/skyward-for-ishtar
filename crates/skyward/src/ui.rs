@@ -2617,18 +2617,31 @@ pub fn run(cfg: &DeviceConfig, font: &Path, mono: &Path, request: bcb::Request, 
                     closed = opening.closed;
                     show_closed(&mut app, &closed)?;
                     // The owner's files are still shut and a credential was
-                    // kept for them: try it without asking, which is the whole
-                    // point of the switch. A credential the phone no longer
-                    // takes is thrown away rather than tried at every start.
-                    // Not tried on its own any more. An automatic attempt
-                    // runs while the page invites the owner to type the same
-                    // credential, and the two arriving together is what the
-                    // recovery answered by ending itself. The page is where
-                    // the owner's files are opened until that is worked out.
+                    // kept for them: try it without asking, which is the
+                    // whole point of the switch. A credential the phone no
+                    // longer takes is thrown away rather than tried at every
+                    // start.
+                    //
+                    // The attempt goes through the same path a typed
+                    // credential does, whose guard against an unlock asked
+                    // for while another runs - the finger that typed while
+                    // the automatic one was in flight, which once left the
+                    // process gone - is what makes it safe to start here.
+                    // The decryptor thread is gone by this point (its job
+                    // ended with what was just read), so there is nothing
+                    // for it to collide with either.
                     let owner_shut = closed.iter().any(|c| c.user == 0 && !c.made_up);
-                    if owner_shut {
-                        skyward_sys::kmsg("the owner's files are still shut; the decrypt page opens them, as an automatic attempt races the finger")?;
-                        let _ = app.auto_attempt(false);
+                    if owner_shut && decryptor.is_none() {
+                        if let Some(kept) = app.state.remembered.clone() {
+                            if let Some(user) = closed.iter().find(|c| c.user == 0 && !c.made_up).map(|c| c.user) {
+                                skyward_sys::kmsg("the owner's files are still shut; trying the kept credential")?;
+                                unlock_auto = true;
+                                if let Data::Locked { checking, .. } = &mut app.state.data {
+                                    *checking = true;
+                                }
+                                decryptor = Some(Decryptor::start(decrypt::Job::Unlock { closed: closed.clone(), user, credential: kept.into_bytes() })?);
+                            }
+                        }
                     }
                 }
                 decrypt::Ended::Opened(Err(why)) => {
