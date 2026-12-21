@@ -3,7 +3,7 @@
 Skyward 是一个用 Rust 写的第三方 recovery。这是它针对 **小米 13 Ultra（ishtar）**
 的适配版本。
 
-- 上游：[kirklin/skyward](https://github.com/kirklin/skyward) 0.3.1
+- 上游：[kirklin/skyward](https://github.com/kirklin/skyward)
 - 本版本：**0.5.1**
 - 机型：Xiaomi 13 Ultra（`2304FPN6DC`）
 - 底包：HyperOS `OS3.0.308.0.WMACNXM` 原厂 recovery
